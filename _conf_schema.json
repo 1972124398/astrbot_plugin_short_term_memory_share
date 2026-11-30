@@ -1,0 +1,51 @@
+{
+  "enabled": {
+    "description": "启用短期记忆共享",
+    "type": "bool",
+    "default": true,
+    "hint": "同一人格可以把最近聊过的事带到另一段私聊里。"
+  },
+  "private_chats": {
+    "description": "共享范围",
+    "hint": "留空时所有私聊都参与。选中会话后，仅这些私聊提供和接收记忆。",
+    "type": "list",
+    "_special": "umo",
+    "default": []
+  },
+  "excluded_chats": {
+    "description": "排除的私聊",
+    "hint": "把希望单独聊天的会话加到这里。排除优先于上面的共享范围。",
+    "type": "list",
+    "_special": "umo",
+    "default": []
+  },
+  "across_platforms": {
+    "description": "跨平台或机器人账号共享",
+    "hint": "开启后，同一人格在不同平台或机器人账号上的私聊可以接续。关闭后仅在同一账号内共享。",
+    "type": "bool",
+    "default": true
+  },
+  "idle_seconds": {
+    "description": "多久算一段对话聊完",
+    "hint": "从最近一次互动计时。回复和联动续聊处理完后才收尾。",
+    "type": "int",
+    "default": 300,
+    "options": [120, 300, 600, 900, 1800],
+    "labels": ["2 分钟", "5 分钟", "10 分钟", "15 分钟", "30 分钟"]
+  },
+  "retention_hours": {
+    "description": "记忆保留多久",
+    "hint": "从对话结束时计时。插件重载和 AstrBot 重启后仍可想起有效期内已生成的记忆。",
+    "type": "int",
+    "default": 24,
+    "options": [12, 18, 24, 36, 48],
+    "labels": ["半天", "18 小时", "1 天", "一天半", "2 天"]
+  },
+  "summary_provider_id": {
+    "description": "摘要模型供应商",
+    "hint": "留空时跟随源私聊的聊天模型。该供应商用于阅读这段对话的近期文本并生成记忆。",
+    "type": "string",
+    "_special": "select_provider",
+    "default": ""
+  }
+}
