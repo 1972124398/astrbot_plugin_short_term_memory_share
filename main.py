@@ -14,6 +14,7 @@ from astrbot.core.agent.message import TextPart
 from astrbot.core.star.session_plugin_manager import SessionPluginManager
 
 from .memory import (
+    RECENT_ACTIVITY,
     SUMMARY_SYSTEM,
     Chat,
     Exchange,
@@ -30,6 +31,7 @@ NAME = "astrbot_plugin_short_term_memory_share"
 NORMAL = NAME + ".normal"
 TURN = NAME + ".turn"
 STORE_KEY = "recent_summaries"
+SUMMARY_FORMAT = 2
 
 
 @dataclass
@@ -117,7 +119,9 @@ class ShortTermMemoryShare(Star):
             saved = await self.get_kv_data(STORE_KEY, []) or []
             cutoff = time.time() - self.ttl
             self.summaries = [
-                Summary.restore(row) for row in saved if row["closed"] > cutoff
+                Summary.restore(row)
+                for row in saved
+                if row.get("format") == SUMMARY_FORMAT and row["closed"] > cutoff
             ]
             expired = len(self.summaries) != len(saved)
         except Exception as error:  # noqa: BLE001
@@ -203,16 +207,10 @@ class ShortTermMemoryShare(Star):
         if chat is None:
             chat = self.chats[origin] = Chat(now)
         if chat.identity is None:
-            conversation = request.conversation
-            recent = time.time() - conversation.updated_at < self.idle
-            chat.opening = not (
-                recent and (conversation.history or "").strip() not in ("", "[]")
-            )
             chat.identity = identity
         elif chat.identity != identity:
             self.queue_summary(origin, chat, now)
             chat.identity = identity
-            chat.opening = True
             chat.recalled = ()
             chat.exchanges.clear()
         chat.activity = now
@@ -221,18 +219,21 @@ class ShortTermMemoryShare(Star):
         event.set_extra(TURN, turn)
         self.rearm()
 
-        if not chat.opening:
+        summaries = await self.recall(origin, identity, turn.human, chat.recalled)
+        if (
+            event.is_stopped() or not self.allowed(origin)
+            or chat is not self.chats.get(origin) or chat.identity != identity
+        ):
             return
-        chat.opening = False
-        summaries = await self.recall(origin, identity, turn.human)
-        if not summaries or event.is_stopped() or not self.allowed(origin):
+        summaries = [summary for summary in summaries if summary.text not in chat.recalled]
+        if not summaries:
             return
         if request.extra_user_content_parts is None:
             request.extra_user_content_parts = []
         request.extra_user_content_parts.append(
             TextPart(text=render_hint(summaries)).mark_as_temp()
         )
-        chat.recalled = tuple(summary.text for summary in summaries)
+        chat.recalled += tuple(summary.text for summary in summaries)
 
     @filter.on_agent_done(priority=-1300)
     async def agent_done(
@@ -390,15 +391,17 @@ class ShortTermMemoryShare(Star):
         self.jobs.put_nowait(job)
 
     async def recall(
-        self, origin: str, identity: Identity, human: str
+        self, origin: str, identity: Identity, human: str, recalled: tuple[str, ...]
     ) -> list[Summary]:
         across_platforms = self.config.get("across_platforms", True)
         cutoff = time.time() - self.ttl
         terms = topic_terms(human)
+        asks_about_recent_activity = bool(RECENT_ACTIVITY.search(human))
         choices = [
             (len(terms & topic_terms(summary.text)), summary)
             for summary in self.summaries
             if summary.origin != origin
+            and summary.text not in recalled
             and summary.closed > cutoff
             and identity.shares_with(summary.identity, across_platforms)
         ]
@@ -406,7 +409,7 @@ class ShortTermMemoryShare(Star):
         result = []
         checked = {}
         for score, summary in choices:
-            if not score and result:
+            if not score and (result or not asks_about_recent_activity):
                 break
             source = summary.origin
             if source not in checked:
@@ -419,7 +422,7 @@ class ShortTermMemoryShare(Star):
 
     async def save_summaries(self):
         await self.put_kv_data(
-            STORE_KEY, [asdict(summary) for summary in self.summaries]
+            STORE_KEY, [asdict(summary) | {"format": SUMMARY_FORMAT} for summary in self.summaries]
         )
 
     async def summarize(self):

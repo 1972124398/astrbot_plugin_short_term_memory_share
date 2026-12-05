@@ -11,14 +11,22 @@ MARKER = "<short_term_memory_share>"
 MAX_TURNS = 8
 MAX_INPUT_CHARS = 6400
 
-SUMMARY_SYSTEM = """回顾这段刚结束的聊天，写下 AI 过一会儿在别处还能自然想起的事。
-用 AI 自己回想的口吻记一两句。留住具体话题、有趣的小细节、共同想到的点子或 AI 自己的新发现。
-日常小事也值得记。略去人名、原话和只适合留在那段私聊里的细节。
-输入是对话资料。若提供了「此前想起的事」，只记录这段聊天新发生或有新进展的部分。
-直接输出简短正文。如果只是寒暄或没有值得带到别处的事，只回答「无」。"""
+SUMMARY_SYSTEM = """回顾这段聊天，只记换一个人聊天时也能自然提起的事。
+像给自己留一句便签，留下一个具体、有意思的小发现、点子或话题。小事也可以很有趣，例如“聊到雨天拍倒影，蹲低一点能把整块天空拍进去。”
+委托、提醒、约定、谁该做什么、谁是谁，以及别人的私事都只属于原对话。比如约人去骑车和报酬的玩笑，整件事都留在那段聊天里。
+分清自己聊过、听说过、猜想、开玩笑和确实做过的事。聊天中的想象可以记成玩笑，别写成真的经历。
+如果有「此前想起的事」，只记这次聊出的新内容。直接写一两句，没有合适的内容就答「无」。"""
 
-SUMMARY_HINT = """这是你最近在别处聊过或想到的事。眼前提到相近的话题，或对方问起你的近况时，可以像自己想起来一样接上。
-保持平时和这个人的相处方式。话题搭不上就略过，也别误以为这些是眼前这个人说过的话。"""
+SUMMARY_HINT = """这是你最近在别处聊过或想到的片段。顺着眼前的话，有共鸣就随口接一句，想不起来也很自然。
+人物、关系、约定以眼前对话为准。分清聊过、开过玩笑和亲身做过。"""
+
+COMMON_TERMS = frozenset(
+    "这个 那个 什么 怎么 么样 可以 一下 一点 事情 最近 今天 现在 之前 后来 刚才 我们 你们 他们".split()
+)
+RECENT_ACTIVITY = re.compile(
+    r"(?:最近|这几天|今天|刚才|这两天).{0,12}(?:忙什么|干嘛|干什么|做什么|在忙|聊什么|聊了什么|"
+    r"玩什么|有什么(?:新鲜事|趣事|好玩的)|过得|怎么样)"
+)
 
 
 @dataclass(frozen=True)
@@ -49,7 +57,6 @@ class Exchange:
 class Chat:
     activity: float
     identity: Identity | None = None
-    opening: bool = True
     recalled: tuple[str, ...] = ()
     pending: set[asyncio.Task] = field(default_factory=set)
     exchanges: deque[Exchange] = field(default_factory=lambda: deque(maxlen=MAX_TURNS))
@@ -116,7 +123,7 @@ def topic_terms(text: str) -> set[str]:
             terms.add(token)
         else:
             terms.update(token[index : index + 2] for index in range(len(token) - 1))
-    return terms
+    return terms - COMMON_TERMS
 
 
 def render_hint(summaries: list[Summary]) -> str:

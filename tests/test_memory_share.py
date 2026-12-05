@@ -121,7 +121,7 @@ async def plugin(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_completed_segment_recalled_only_at_next_opening(plugin):
+async def test_remember_when_topic_comes_up_and_only_once_per_segment(plugin):
     await plugin.initialize()
     await chat(plugin, incoming("bob"))
     await chat(plugin, incoming("alice"), streaming=True)
@@ -136,26 +136,25 @@ async def test_completed_segment_recalled_only_at_next_opening(plugin):
         {"用户": "晚上能看到流星吗？", "AI": "明晚可以留意。"}
     ]
 
-    still_chatting = await chat(plugin, incoming("bob"))
+    still_chatting = await chat(plugin, incoming("bob", "晚饭吃了吗？"))
     assert len(still_chatting.extra_user_content_parts) == 1
-    finish_idle(plugin, BOB)
     new_turn = await chat(plugin, incoming("bob"))
     assert new_turn.system_prompt == still_chatting.system_prompt
     assert new_turn.contexts == still_chatting.contexts
     assert new_turn.func_tool is still_chatting.func_tool
-    assert new_turn.prompt == still_chatting.prompt
+    assert new_turn.prompt == "晚上能看到流星吗？"
     assert new_turn.extra_user_content_parts[-1].text.startswith(MARKER)
     assert SUMMARY in new_turn.extra_user_content_parts[-1].text
 
-    previous = await still_chatting.assemble_context()
+    next_turn = await chat(plugin, incoming("bob"))
+    assert len(next_turn.extra_user_content_parts) == 1
+    previous = await next_turn.assemble_context()
     assembled = await new_turn.assemble_context()
     assert assembled["content"][:-1] == previous["content"]
     assert assembled["content"][-1]["_no_save"]
     persisted = dump_messages_with_checkpoints(bind_checkpoint_messages([assembled]))
     assert persisted[0]["content"] == [{"type": "text", "text": new_turn.prompt}]
 
-    next_turn = await chat(plugin, incoming("bob"))
-    assert len(next_turn.extra_user_content_parts) == 1
     finish_idle(plugin, BOB)
     await asyncio.wait_for(plugin.jobs.join(), 1)
     prompt = plugin.context.llm_generate.await_args.kwargs["prompt"]
@@ -281,7 +280,7 @@ async def test_cross_platform_default_and_account_only_mode(plugin):
 
 
 @pytest.mark.asyncio
-async def test_reload_retains_half_day_memories_and_respects_existing_chat(plugin):
+async def test_reload_retains_current_format_and_skips_legacy_private_summaries(plugin):
     await plugin.initialize()
     await chat(plugin, incoming("alice"))
     finish_idle(plugin, ALICE)
@@ -290,6 +289,7 @@ async def test_reload_retains_half_day_memories_and_respects_existing_chat(plugi
     same_day = time.time() - 13 * 3600
     rows[0]["closed"] = same_day
     rows.append(rows[0] | {"closed": time.time() - 25 * 3600})
+    rows.append({key: value for key, value in rows[0].items() if key != "format"})
 
     restored = ShortTermMemoryShare(plugin.context, {})
     restored.get_kv_data = AsyncMock(return_value=rows)
@@ -303,7 +303,7 @@ async def test_reload_retains_half_day_memories_and_respects_existing_chat(plugi
             updated_at=time.time(),
             history='[{"role":"user"}]',
         )
-        assert len(request.extra_user_content_parts) == 1
+        assert SUMMARY in request.extra_user_content_parts[-1].text
         request = await chat(plugin=restored, event=incoming("carol"))
         assert SUMMARY in request.extra_user_content_parts[-1].text
     finally:
@@ -334,3 +334,15 @@ async def test_new_conversation_closes_previous_segment(plugin):
     job = plugin.jobs.get_nowait()
     assert "上轮在聊摄影" in job.dialogue
     assert "现在换个话题" not in job.dialogue
+
+
+@pytest.mark.asyncio
+async def test_small_talk_leaves_memory_unused_until_asked_about_recent_activity(plugin):
+    await plugin.initialize()
+    await chat(plugin, incoming("alice"))
+    finish_idle(plugin, ALICE)
+    await asyncio.wait_for(plugin.jobs.join(), 1)
+    greeting = await chat(plugin, incoming("bob", "你好，吃饭了吗？"))
+    assert len(greeting.extra_user_content_parts) == 1
+    update = await chat(plugin, incoming("bob", "你这几天在忙什么？"))
+    assert SUMMARY in update.extra_user_content_parts[-1].text
