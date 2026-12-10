@@ -2,7 +2,7 @@ name: astrbot_plugin_short_term_memory_share
 display_name: 短期记忆共享
 short_desc: 让同一个 AI 在不同私聊之间带着一点近期记忆接话。
 desc: 私聊聊完后，在后台记下值得想起的话题和小事。同一人格聊到相近话题时可以自然接上，记忆默认保留一天。
-version: 0.2.2
+version: 0.2.3
 author: W1
 repo: https://github.com/1972124398/astrbot_plugin_short_term_memory_share
 astrbot_version: ">=4.29.4,<5"

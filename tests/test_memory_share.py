@@ -11,15 +11,11 @@ from astrbot.api.event import AstrMessageEvent, MessageEventResult, ResultConten
 from astrbot.api.message_components import Record
 from astrbot.api.platform import MessageType
 from astrbot.api.provider import LLMResponse, ProviderRequest
-from astrbot.core.agent.message import (
-    TextPart,
-    bind_checkpoint_messages,
-    dump_messages_with_checkpoints,
-)
+from astrbot.core.agent import message as agent_message
+from astrbot.core.agent.message import TextPart
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.platform_metadata import PlatformMetadata
-from astrbot.core.star.session_plugin_manager import SessionPluginManager
-from astrbot_plugin_short_term_memory_share.main import ShortTermMemoryShare
+from astrbot_plugin_short_term_memory_share.main import SessionPluginManager, ShortTermMemoryShare
 from astrbot_plugin_short_term_memory_share.memory import MARKER, Summary, parse_summary
 
 ALICE = "test:FriendMessage:alice"
@@ -99,11 +95,12 @@ def finish_idle(plugin, origin):
 
 @pytest_asyncio.fixture
 async def plugin(monkeypatch):
-    monkeypatch.setattr(
-        SessionPluginManager,
-        "is_plugin_enabled_for_session",
-        AsyncMock(return_value=True),
-    )
+    if SessionPluginManager is not None:
+        monkeypatch.setattr(
+            SessionPluginManager,
+            "is_plugin_enabled_for_session",
+            AsyncMock(return_value=True),
+        )
     context = SimpleNamespace(
         get_config=lambda **_: {"plugin_set": ["*"]},
         get_current_chat_provider_id=AsyncMock(return_value="source-chat"),
@@ -152,7 +149,10 @@ async def test_remember_when_topic_comes_up_and_only_once_per_segment(plugin):
     assembled = await new_turn.assemble_context()
     assert assembled["content"][:-1] == previous["content"]
     assert assembled["content"][-1]["_no_save"]
-    persisted = dump_messages_with_checkpoints(bind_checkpoint_messages([assembled]))
+    if hasattr(agent_message, "bind_checkpoint_messages"):
+        persisted = agent_message.dump_messages_with_checkpoints(agent_message.bind_checkpoint_messages([assembled]))
+    else:
+        persisted = agent_message.dump_messages(agent_message.load_messages([assembled]))
     assert persisted[0]["content"] == [{"type": "text", "text": new_turn.prompt}]
 
     finish_idle(plugin, BOB)
@@ -232,11 +232,16 @@ async def test_revocation_and_expiry(plugin, monkeypatch):
     await chat(plugin, incoming("alice"))
     finish_idle(plugin, ALICE)
     await asyncio.wait_for(plugin.jobs.join(), 1)
-    monkeypatch.setattr(
-        SessionPluginManager,
-        "is_plugin_enabled_for_session",
-        AsyncMock(side_effect=lambda origin, _: origin != ALICE),
-    )
+    if SessionPluginManager is not None:
+        monkeypatch.setattr(
+            SessionPluginManager,
+            "is_plugin_enabled_for_session",
+            AsyncMock(side_effect=lambda origin, _: origin != ALICE),
+        )
+    else:
+        plugin.context.get_config = lambda *, umo: {
+            "disabled_plugins": ["astrbot_plugin_short_term_memory_share"] if umo == ALICE else [],
+        }
     request = await chat(plugin, incoming("bob"))
     assert len(request.extra_user_content_parts) == 1
     plugin.summaries[0] = replace(plugin.summaries[0], closed=0)
