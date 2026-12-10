@@ -11,7 +11,10 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import LLMResponse, ProviderRequest
 from astrbot.api.star import Context, Star
 from astrbot.core.agent.message import TextPart
-from astrbot.core.star.session_plugin_manager import SessionPluginManager
+try:
+    from astrbot.core.star.session_plugin_manager import SessionPluginManager
+except ModuleNotFoundError:
+    SessionPluginManager = None
 
 from .memory import (
     RECENT_ACTIVITY,
@@ -87,6 +90,9 @@ def is_private_origin(origin: str) -> bool:
 
 
 def human_text(event: AstrMessageEvent) -> str:
+    merged_dialogue = event.get_extra("san_si_er_xing.merged_dialogue.v1") or {}
+    if merged_dialogue.get("text"):
+        return merged_dialogue["text"][-1600:]
     window = event.get_extra("_reply_merge_from_window")
     merged = getattr(window, "all_messages", None)
     if callable(merged):
@@ -151,13 +157,14 @@ class ShortTermMemoryShare(Star):
             or origin in self.config.get("excluded_chats", [])
         ):
             return False
-        plugins = self.context.get_config(umo=origin).get("plugin_set", ["*"])
-        return "*" in plugins or NAME in plugins
+        config = self.context.get_config(umo=origin)
+        plugins = config.get("plugin_set", ["*"])
+        return ("*" in plugins or NAME in plugins) and NAME not in config.get("disabled_plugins", [])
 
     async def session_allowed(self, origin: str) -> bool:
         if not self.allowed(origin):
             return False
-        return await SessionPluginManager.is_plugin_enabled_for_session(origin, NAME)
+        return SessionPluginManager is None or await SessionPluginManager.is_plugin_enabled_for_session(origin, NAME)
 
     @filter.on_waiting_llm_request(priority=13000)
     async def notice_dialogue(self, event: AstrMessageEvent):
@@ -266,6 +273,7 @@ class ShortTermMemoryShare(Star):
         if (
             not turn
             or not turn.finished
+            or event.get_extra("san_si_er_xing.superseded")
             or turn.exchange is not None
             or turn.chat is not self.chats.get(origin)
             or turn.chat.identity != turn.identity
