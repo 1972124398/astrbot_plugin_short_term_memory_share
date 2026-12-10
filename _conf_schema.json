@@ -42,7 +42,7 @@
     "labels": ["半天", "18 小时", "1 天", "一天半", "2 天"]
   },
   "summary_provider_id": {
-    "description": "摘要模型供应商",
+    "description": "摘要模型",
     "hint": "留空时跟随源私聊的聊天模型。该供应商用于阅读这段对话的近期文本并生成记忆。",
     "type": "string",
     "_special": "select_provider",
